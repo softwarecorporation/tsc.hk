@@ -97,3 +97,37 @@ builds, tests, verifies, and publishes that static artifact to GitHub Pages.
 Static Pages has no Rust backend: `/api/ask` requires a separate server deployment.
 A successful Pages deployment does not establish which release serves the apex
 domain; verify the live host separately before treating it as published.
+
+## Deploy the full site to Cloudflare
+
+`wrangler.toml` targets the Undivisible account, not the default account in your
+environment. The production Worker serves `tsc.hk/*` over the existing proxied
+Pages DNS record. The `staging` environment has no apex route.
+
+Build the browser runtime, then the server Worker:
+
+```bash
+cargo install worker-build --version 0.9.0 --locked
+bun run build:runtime
+bash scripts/build-worker.sh
+```
+
+Deploy with Wrangler 4.151.1, starting with `--env staging`. Supply
+`ANTHROPIC_API_KEY` as a Worker secret in each environment. Never put the key in
+the config or public assets. Verify staging rendering and a real `/api/ask`
+request before deploying production.
+
+The Worker runs the same Axum routes, Moonshine response finalization,
+crepuscularity renderer, catalog, retrieval, and answer normalization as the
+native server. Only the filesystem, timer, and provider transports differ.
+Workers uses the rs_ai SDK's `rs_ai_providers` Anthropic implementation with
+server-side Fetch. Native deployments retain the rs_ai facade and its provider
+fallbacks. The concurrency limit is two AI requests per Worker isolate, not a
+global rate limit. No client receives a provider credential.
+
+For deployment from CP2, transfer `wrangler.toml`, `public/`, and
+`site/build/` after building in the orb. The config has no custom build
+command, so CP2 needs only Wrangler, not a Rust compiler or Docker engine.
+
+To roll back the apex cutover, remove only the `tsc.hk/*` route for `tsc-hk`.
+The unchanged Pages CNAME and prior Pages deployment remain underneath it.

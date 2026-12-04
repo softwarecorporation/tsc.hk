@@ -4,6 +4,11 @@
 `@tschk/moonshine-server` 0.4.1. It runs in the native site process on Axum and
 Tokio. There is no Bun process, JavaScript renderer, or loopback HTTP proxy.
 
+The Cloudflare WASM build uses the same routes and response finalization. Its
+static fallback reads the Workers Assets binding instead of a filesystem.
+Crepuscularity still renders pages inside Rust on each request. Generated
+workers-rs JavaScript bridges the Cloudflare Fetch event to WASM.
+
 The port follows `packages/server/src/pipeline.ts` and `static.ts` in
 [softwarecorporation/moonshine](https://github.com/softwarecorporation/moonshine/tree/53414db2bd1d37a0f4543c896b7dc5acfd50a566/packages/server/src).
 The npm 0.4.1 source was also inspected before the port.

@@ -56,6 +56,9 @@ jobs:
       - name: Build Rust application
         run: bun run build:site
 
+      - name: Check Cloudflare WASM application
+        run: cargo check --locked --lib --target wasm32-unknown-unknown --manifest-path site/Cargo.toml
+
       - name: Test Rust application
         run: cargo test --locked --manifest-path site/Cargo.toml
 

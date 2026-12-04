@@ -6,6 +6,7 @@
 //! claim to implement Moonshine's unused JS loaders or client signal kernel.
 //! See MOONSHINE.md for upstream provenance and the retained ISC notice.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::{path::PathBuf, sync::Arc};
 
 use axum::{
@@ -17,10 +18,42 @@ use axum::{
     Router,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn create_request_handler(application: Router, public_dir: PathBuf) -> Router {
     let root = Arc::new(public_dir);
     application
         .fallback(move |request: Request| static_response(request, root))
+        .layer(middleware::from_fn(finalize))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn create_request_handler(application: Router, assets: worker::Fetcher) -> Router {
+    application
+        .fallback(move |request: Request| {
+            let assets = assets.clone();
+            worker::send::SendFuture::new(async move {
+                if request.method() != Method::GET && request.method() != Method::HEAD {
+                    return (
+                        StatusCode::METHOD_NOT_ALLOWED,
+                        [(header::ALLOW, "GET, HEAD")],
+                    )
+                        .into_response();
+                }
+                let mime = content_type(request.uri().path().rsplit('.').next().unwrap_or(""));
+                let (parts, _) = request.into_parts();
+                let request = axum::http::Request::from_parts(parts, worker::Body::empty());
+                match assets.fetch_request(request).await {
+                    Ok(mut response) => {
+                        response
+                            .headers_mut()
+                            .entry(header::CONTENT_TYPE)
+                            .or_insert(HeaderValue::from_static(mime));
+                        response.map(Body::new)
+                    }
+                    Err(_) => StatusCode::BAD_GATEWAY.into_response(),
+                }
+            })
+        })
         .layer(middleware::from_fn(finalize))
 }
 
@@ -77,6 +110,16 @@ async fn finalize(mut request: Request, next: Next) -> Response {
             .or_insert(HeaderValue::from_static(value));
     }
     if is_head {
+        #[cfg(target_arch = "wasm32")]
+        if !response.headers().contains_key(header::CONTENT_LENGTH) {
+            // Assets streams have no byte-length hint. Read only HEAD responses to preserve GET's length.
+            let body = std::mem::replace(response.body_mut(), Body::empty());
+            if let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await {
+                response
+                    .headers_mut()
+                    .insert(header::CONTENT_LENGTH, HeaderValue::from(bytes.len()));
+            }
+        }
         if !response.headers().contains_key(header::CONTENT_LENGTH) {
             if let Some(length) = response.body().size_hint().exact() {
                 response
@@ -89,6 +132,7 @@ async fn finalize(mut request: Request, next: Next) -> Response {
     response
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn static_response(request: Request, root: Arc<PathBuf>) -> Response {
     if request.method() != Method::GET && request.method() != Method::HEAD {
         return (

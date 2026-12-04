@@ -1,6 +1,6 @@
 # tsc.hk — moonshine site
 
-Native Rust site using crepuscularity SSR, a site-scoped Rust Moonshine transport, and rs_ai. Browser application logic compiles from Rust to WASM. Bun runs development HTTP tests, not the application server.
+Rust site using crepuscularity SSR, a site-scoped Rust Moonshine transport, and rs_ai. The same application supports native processes and Cloudflare Workers WASM. Browser application logic compiles from Rust to WASM. Bun runs development HTTP tests, not the application server.
 
 ## Quick start
 
@@ -23,8 +23,10 @@ The server listens on `HOST` (default `127.0.0.1`) and `PORT` (default 4000). `P
 
 ```
 tsc-hk/
-  site/src/main.rs      # routes, AI action, native server, static export
-  site/src/moonshine.rs # native Moonshine HTTP transport contract
+  site/src/main.rs      # native launcher
+  site/src/lib.rs       # shared routes, AI action, native server, static export
+  site/src/edge.rs      # Cloudflare Fetch event and rs_ai WASM transport adapter
+  site/src/moonshine.rs # Moonshine HTTP contract, filesystem or Workers Assets
   site/src/render.rs    # crepuscularity SSR and metadata for every page
   site/src/projects.rs  # 28-project catalog
   site/src/knowledge.rs # bounded local Markdown retrieval for AI grounding
@@ -66,6 +68,7 @@ cargo fmt --check --manifest-path site/Cargo.toml
 cargo fmt --check --manifest-path runtime/Cargo.toml
 cargo test --locked --manifest-path site/Cargo.toml
 cargo test --locked --manifest-path runtime/Cargo.toml
+cargo check --locked --lib --target wasm32-unknown-unknown --manifest-path site/Cargo.toml
 bun run typecheck
 bun test
 bun run build
