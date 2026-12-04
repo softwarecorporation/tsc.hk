@@ -25,8 +25,12 @@ revision `615c7d30a1192eff58ab07dd13e56c90bc287640`,
 The Rust runtime adapts the pinned field shader's glyph lookup: occupied cells
 select semantic glyph indices instead of the procedural ramp. Both use the same
 16-column atlas, cell geometry and field palette in one draw. A nearest-filtered
-data texture stores each occupied cell's two-byte glyph index; text inherits
-the field's color, inversion and ink strength without a separate highlight.
+data texture stores each occupied cell's two-byte glyph index. For readability,
+occupied semantic glyph cells apply
+`color = mix(color, vec3(0.96, 0.95, 0.90), 0.85);`
+before the existing shared atlas and ink sampling. This blends the field color
+85% toward warm off-white while preserving the lattice, atlas, inversion and
+motion source, and ink-strength handling.
 Transparent texels retain the procedural field. Unicode characters extend the
 atlas on demand. There is no raster-text overlay, line-clear mask or separate
 compositing pass. HTML remains

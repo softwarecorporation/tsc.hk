@@ -16,6 +16,7 @@ const CELL_GLYPH: &str = r#"
     vec4 semantic = texture2D(u_text, (floor(lattice * grid) + 0.5) / ceil(grid));
     if (semantic.a > 0.5) {
       index = floor(semantic.r * 255.0 + 0.5) + floor(semantic.g * 255.0 + 0.5) * 256.0;
+      color = mix(color, vec3(0.96, 0.95, 0.90), 0.85);
     }
     vec2 cell = fract(lattice * grid);
     vec2 tile = vec2(mod(index, 16.0), floor(index / 16.0));

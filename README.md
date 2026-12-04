@@ -68,6 +68,8 @@ contents. See [corpus provenance and limits](site/knowledge/README.md).
 Scene text replaces individual characters in the field's own grid. Rust maps
 the semantic DOM to one glyph index per cell; content and procedural characters
 use the same atlas and shader, without a text overlay or clearing mask.
+Occupied semantic glyph cells blend 85% toward warm off-white for readability
+before shared atlas and ink sampling, retaining the field's inversion and motion.
 Selection, focus, links and accessible text remain in
 HTML; inputs and the catalog retain native text rendering. If WebGL fails, HTML
 text stays visible. Reduced motion and pause freeze the field, not UI updates.
