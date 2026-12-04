@@ -53,6 +53,17 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Build Rust application
+        run: bun run build:site
+
+      - name: Test Rust application
+        run: cargo test --locked --manifest-path site/Cargo.toml
+
+      - name: Check Rust formatting
+        run: |
+          cargo fmt --check --manifest-path site/Cargo.toml
+          cargo fmt --check --manifest-path runtime/Cargo.toml
+
       - name: Typecheck
         run: bun run typecheck
 
@@ -69,13 +80,22 @@ jobs:
           grep -q telekinesis dist/index.html
           grep -q 'id="tk-heading"' dist/telekinesis/index.html
           test -f dist/.nojekyll
-          test -f dist/vendor/unocss.js
           test -f dist/site.css
+          test -f dist/studio.css
+          test -s dist/background/vertex.glsl
+          test -s dist/background/fragment.glsl
+          test -s dist/background/NOTICE.md
+          test -s dist/background/LICENSE
+          test ! -e dist/background/background.js
+          ! grep -q '/background/background.js' dist/pkg/tsc_hk_runtime.js
+          grep -q 'id="background"' dist/index.html
+          grep -q 'id="scene-title"' dist/index.html
+          grep -q 'sr-only' dist/index.html
           test -f dist/404.html
           test -f dist/sitemap.xml
           grep -q 'https://tsc.hk/telekinesis/' dist/sitemap.xml
           grep -q 'Sitemap: https://tsc.hk/sitemap.xml' dist/robots.txt
-          grep -q '<html lang="en">' dist/index.html
+          grep -q '<html lang="en"' dist/index.html
           grep -q '<h1' dist/index.html
           grep -q '<main' dist/index.html
           test -f dist/llms.txt
@@ -84,6 +104,19 @@ jobs:
           test -f dist/robots.txt
           test -f dist/pkg/tsc_hk_runtime.js
           test -f dist/pkg/tsc_hk_runtime_bg.wasm
+          bun -e '
+            const source = await Bun.file("site/src/projects.rs").text();
+            const slugs = [...source.matchAll(/slug: "([^"]+)"/g)].map(m => m[1]);
+            if (slugs.length !== 28) throw new Error("Expected 28 projects");
+            const expected = ["", "about/", "contact/", "telekinesis/", ...slugs.map(s => `projects/${s}/`)];
+            const xml = await Bun.file("dist/sitemap.xml").text();
+            const actual = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]).sort();
+            if (JSON.stringify(actual) !== JSON.stringify(expected.map(p => `https://tsc.hk/${p}`).sort())) throw new Error("Incomplete sitemap");
+            for (const path of expected) {
+              const file = Bun.file(`dist/${path}index.html`);
+              if (!(await file.exists())) throw new Error(`Missing ${file.name}`);
+            }
+          '
           echo "✓ all artifacts present"
 
       - uses: actions/upload-pages-artifact@v3

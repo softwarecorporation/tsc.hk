@@ -10,11 +10,21 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 wasm-bindgen = "=0.2.126"
 js-sys = "0.3"
+wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
     "Document", "Element", "HtmlElement", "HtmlHeadElement", "Node", "Window",
     "EventTarget",
     "Navigator", "Clipboard",
     "NodeList",
+    "KeyboardEvent", "Event", "Location", "MediaQueryList", "HtmlInputElement",
+    "Request", "RequestInit", "Response", "Headers",
+    "DomParser", "SupportedType", "History", "MouseEvent", "WheelEvent",
+    "TouchEvent", "TouchList", "Touch",
+    "HtmlCanvasElement", "CanvasRenderingContext2d", "WebGlRenderingContext",
+    "WebGlShader", "WebGlProgram", "WebGlBuffer", "WebGlTexture",
+    "WebGlUniformLocation", "Performance", "ResizeObserver",
+    "TreeWalker", "Range", "DomRect", "DomRectList", "CssStyleDeclaration",
+    "MutationObserver", "MutationObserverInit", "Text",
 ] }
 
 [profile.release]

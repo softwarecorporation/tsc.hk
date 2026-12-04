@@ -1,191 +1,200 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { siteDocument } from "../src/document";
-import { headHtml, homeHead, telekinesisHead } from "../src/head";
-import { withSiteRouting } from "../src/http";
+import { projectPaths, startSite, type TestSite } from "./server";
 
-const publicDir = join(import.meta.dir, "..", "public");
+let site: TestSite;
+beforeAll(async () => { site = await startSite(); }, 15_000);
+afterAll(async () => { await site?.stop(); });
 
-describe("server-rendered document semantics", () => {
-  test("static CSS covers every utility used by the generated pages", async () => {
-    const css = await Bun.file(join(publicDir, "site.css")).text();
-    const classes = new Set<string>();
-    function visit(value: unknown): void {
-      if (Array.isArray(value)) {
-        value.forEach(visit);
-      } else if (value && typeof value === "object") {
-        const node = value as { style?: { classes?: string[] } };
-        node.style?.classes?.forEach((token) => classes.add(token));
-        Object.values(value).forEach(visit);
-      }
-    }
-    for (const file of ["view-ir.json", "telekinesis-ir.json"]) {
-      visit(
-        await Bun.file(join(import.meta.dir, "../src/generated", file)).json(),
-      );
-    }
-    expect(classes.size).toBeGreaterThan(0);
-    for (const token of classes) {
-      expect(css).toContain(`.${token.replaceAll(":", "\\:")}`);
-    }
-  });
-
-  test("preserves content, classes and runtime hooks while adding native landmarks", async () => {
-    const html = await siteDocument(
-      '<!DOCTYPE html><!DOCTYPE html><html><head></head><body><div data-crepus-root="true"><div id="tsc-heading" class="text-lg"><span>software corporation (hong kong)</span></div><div class="text-zinc-100 font-medium mt-4"><span>PROJECTS</span></div><a href="/telekinesis/">telekinesis guide</a></div></body></html>',
-      "home",
-    );
-    expect(html.match(/<!DOCTYPE html>/gi)).toHaveLength(1);
-    expect(html).toContain('<html lang="en">');
-    expect(html).toContain('<main data-crepus-root="true">');
-    expect(html).toContain(
-      '<h1 id="tsc-heading" class="text-lg"><span>software corporation (hong kong)</span></h1>',
-    );
-    expect(html).toContain(
-      '<h2 class="text-zinc-100 font-medium mt-4"><span>PROJECTS</span></h2>',
-    );
-    expect(html).toContain('<a href="/telekinesis/">telekinesis guide</a>');
-    expect(html).toContain('href="/site.css"');
-    expect(html).not.toContain("opacity:0");
-    expect(html).not.toContain("unocss.js");
-    expect(html).not.toContain('addEventListener("load"');
-    expect(html).toContain("/pkg/tsc_hk_runtime_bg.wasm");
-  });
-
-  test("uses the product page's title, canonical and heading", async () => {
-    const html = await siteDocument(
-      '<html><head></head><body><div data-crepus-root="true"><div id="tk-heading">telekinesis</div></div></body></html>',
-      "telekinesis",
-    );
-    expect(html).toContain('<h1 id="tk-heading">telekinesis</h1>');
-    expect(html).toContain("<title>telekinesis — tsc.hk</title>");
-    expect(html).toContain(
-      'rel="canonical" href="https://tsc.hk/telekinesis/"',
-    );
-  });
-});
-
-describe("metadata", () => {
-  test.each([homeHead, telekinesisHead])(
-    "uses consistent social metadata and factual structured data for $canonical",
-    (meta) => {
-      const html = headHtml(meta);
-      expect(html).toContain(`property="og:url" content="${meta.canonical}"`);
-      expect(html).toContain('name="twitter:title"');
-      const json = html.match(
-        /<script type="application\/ld\+json">(.*?)<\/script>/s,
-      )![1];
-      const graph = JSON.parse(json)["@graph"];
-      expect(graph.map((node: { "@type": string }) => node["@type"])).toEqual([
-        "Organization",
-        "WebSite",
-        "WebPage",
-      ]);
-      expect(graph[2].url).toBe(meta.canonical);
-      expect(graph[2].name).toBe(meta.title);
-      expect(graph[2].description).toBe(meta.description);
+describe("rendered metadata", () => {
+  test.each(["/", "/telekinesis/", ...projectPaths, "/about/", "/contact/"])(
+    "%s has consistent social metadata and factual structured data", async (path) => {
+      const response = await site.request(path);
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      const meta = new Map<string, string>();
+      let title = "";
+      const canonicals: string[] = [];
+      let json = "";
+      let jsonScripts = 0;
+      await new HTMLRewriter()
+        .on("title", { text(chunk) { title += chunk.text; } })
+        .on("meta", { element(element) {
+          const key = element.getAttribute("name") ?? element.getAttribute("property");
+          const value = element.getAttribute("content");
+          if (key && value) meta.set(key, value);
+        } })
+        .on('link[rel="canonical"]', { element(element) {
+          const href = element.getAttribute("href");
+          if (href !== null) canonicals.push(href);
+        } })
+        .on('script[type="application/ld+json"]', {
+          element() { jsonScripts++; },
+          text(chunk) { json += chunk.text; },
+        })
+        .transform(new Response(html)).text();
+      const url = `https://tsc.hk${path}`;
+      expect(title.length).toBeGreaterThan(0);
+      if (path === "/") expect(title).toBe("Software Corporation (Hong Kong) — tsc.hk");
+      if (path === "/telekinesis/") expect(title).toBe("telekinesis — tsc.hk");
+      expect(canonicals).toEqual([url]);
+      expect(meta.get("description")?.length).toBeGreaterThan(0);
+      expect(meta.get("og:url")).toBe(url);
+      expect(meta.get("og:title")).toBe(title);
+      expect(meta.get("twitter:title")).toBe(title);
+      expect(meta.get("og:description")).toBe(meta.get("description"));
+      expect(meta.get("twitter:description")).toBe(meta.get("description"));
+      expect(meta.get("twitter:card")).toBe("summary");
+      expect(jsonScripts).toBe(1);
+      const structured: unknown = JSON.parse(json);
+      expect(structured).toMatchObject({
+        "@context": "https://schema.org",
+        "@graph": [
+          { "@type": "Organization", name: "Software Corporation (Hong Kong)", url: "https://tsc.hk/" },
+          { "@type": "WebSite", url: "https://tsc.hk/" },
+          { "@type": "WebPage", url, name: title, description: meta.get("description") },
+        ],
+      });
       expect(json).not.toContain("aggregateRating");
       expect(json).not.toContain("postalAddress");
+      expect(json).not.toContain("<script");
     },
   );
 
-  test("escapes attribute/text metadata and cannot break out of the JSON-LD script", () => {
+  test("untrusted query data cannot alter metadata or escape into scripts", async () => {
     const value = '<tag> & "quote" </script><script>alert(1)</script>';
-    const html = headHtml({ ...homeHead, title: value, description: value });
-    expect(html).toContain("&lt;tag&gt; &amp; &quot;quote&quot;");
-    expect(html).not.toContain(value);
-    const json = html.match(
-      /<script type="application\/ld\+json">(.*?)<\/script>/s,
-    )![1];
-    expect(JSON.parse(json)["@graph"][2].name).toBe(value);
+    for (const path of ["/", "/telekinesis/", "/projects/telekinesis/"]) {
+      const clean = await (await site.request(path)).text();
+      const queried = await (await site.request(`${path}?title=${encodeURIComponent(value)}&description=${encodeURIComponent(value)}`)).text();
+      expect(queried).toBe(clean);
+      expect(queried).not.toContain(value);
+    }
   });
 });
 
 describe("crawlable URLs and errors", () => {
-  const handler = withSiteRouting(
-    () => new Response("missing", { status: 404 }),
-    publicDir,
-  );
-
   test.each([
     ["/index.html?ref=bookmark", "/?ref=bookmark"],
     ["/telekinesis?ref=bookmark", "/telekinesis/?ref=bookmark"],
-    ["/telekinesis/index.html", "/telekinesis/"],
-  ])(
-    "redirects the legacy entry %s without losing query parameters",
-    async (path, target) => {
-      const response = await handler(new Request(`https://tsc.hk${path}`));
+    ["/telekinesis/index.html?ref=a%2Fb&ref=c", "/telekinesis/?ref=a%2Fb&ref=c"],
+  ])("redirects legacy entry %s without losing query parameters", async (path, target) => {
+    for (const method of ["GET", "HEAD"]) {
+      const response = await site.request(path, { method });
       expect(response.status).toBe(308);
       expect(response.headers.get("location")).toBe(target);
       expect(await response.text()).toBe("");
+    }
+  });
+
+  test.each(["/not-a-real-page?value=untrusted", "/projects/not-a-project/", "/missing.css"])(
+    "%s is a noindex HTML 404 without reflected input or homepage metadata", async (path) => {
+      const response = await site.request(path);
+      expect(response.status).toBe(404);
+      expect(response.headers.get("content-type")).toContain("text/html");
+      expect(response.headers.get("x-robots-tag")).toBe("noindex");
+      const html = await response.text();
+      expect(html).toContain("Page not found");
+      expect(html).toContain('href="/"');
+      expect(html).not.toContain("untrusted");
+      expect(html).not.toContain("not-a-project");
+      expect(html).not.toContain('rel="canonical"');
     },
   );
 
-  test("returns a real noindex 404 without reflecting the requested path or homepage metadata", async () => {
-    const response = await handler(
-      new Request("https://tsc.hk/not-a-real-page?value=untrusted"),
-    );
-    expect(response.status).toBe(404);
-    expect(response.headers.get("x-robots-tag")).toBe("noindex");
-    const html = await response.text();
-    expect(html).toContain("Page not found");
-    expect(html).toContain('href="/"');
-    expect(html).not.toContain("untrusted");
-    expect(html).not.toContain('rel="canonical"');
-  });
-
-  test("serves XML sitemap with only final canonical URLs and advertises it in robots.txt", async () => {
-    const response = await handler(new Request("https://tsc.hk/sitemap.xml"));
+  test("sitemap lists only final canonical URLs and robots advertises it", async () => {
+    const response = await site.request("/sitemap.xml");
     expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toBe(
-      "application/xml; charset=utf-8",
-    );
+    expect(response.headers.get("content-type")).toBe("application/xml; charset=utf-8");
     const xml = await response.text();
-    expect(
-      [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]),
-    ).toEqual([homeHead.canonical, telekinesisHead.canonical]);
+    expect([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]).sort()).toEqual(
+      ["/", "/about/", "/contact/", "/telekinesis/", ...projectPaths]
+        .map((path) => `https://tsc.hk${path}`).sort(),
+    );
     expect(xml).not.toContain("<lastmod>");
-    const robots = await Bun.file(join(publicDir, "robots.txt")).text();
+    const robotsResponse = await site.request("/robots.txt");
+    expect(robotsResponse.status).toBe(200);
+    const robots = await robotsResponse.text();
     expect(robots).toContain("Allow: /");
     expect(robots).toContain("Sitemap: https://tsc.hk/sitemap.xml");
   });
 
-  test.each(["/missing", "/sitemap.xml"])(
-    "HEAD %s keeps status and sends no body",
-    async (path) => {
-      const get = await handler(new Request(`https://tsc.hk${path}`));
-      const head = await handler(
-        new Request(`https://tsc.hk${path}`, { method: "HEAD" }),
-      );
-      expect(head.status).toBe(get.status);
-      expect(head.headers.get("content-type")).toBe(
-        get.headers.get("content-type"),
-      );
-      expect(await head.text()).toBe("");
+  test.each([
+    "/", "/telekinesis/", "/about/", "/contact/", ...projectPaths,
+    "/missing", "/sitemap.xml", "/llms.txt", "/llms-full.txt", "/agent.md",
+    "/studio.css", "/site.css", "/pkg/tsc_hk_runtime.js", "/pkg/tsc_hk_runtime_bg.wasm",
+  ])("HEAD %s preserves GET status and headers with no body", async (path) => {
+    const get = await site.request(path);
+    const head = await site.request(path, { method: "HEAD" });
+    expect(head.status).toBe(get.status);
+    for (const header of ["content-type", "content-length", "x-content-type-options", "x-robots-tag"]) {
+      expect(head.headers.get(header)).toBe(get.headers.get(header));
+    }
+    expect(await head.text()).toBe("");
+    await get.arrayBuffer();
+  });
+
+  test.each(["/", "/telekinesis/", "/telekinesis", "/projects/telekinesis/", "/studio.css", "/sitemap.xml"])(
+    "non-read methods on %s return 405 rather than rendering or redirecting", async (path) => {
+      for (const method of ["POST", "PUT", "DELETE"]) {
+        const response = await site.request(path, { method });
+        expect(response.status).toBe(405);
+        expect(response.headers.get("allow")?.split(/\s*,\s*/).sort()).toEqual(["GET", "HEAD"]);
+        expect(response.headers.get("location")).toBeNull();
+      }
     },
   );
 
-  test("leaves success, failure and non-read method handling to the framework", async () => {
-    const success = new Response("rendered page", { status: 200 });
-    expect(
-      await withSiteRouting(
-        () => success,
-        publicDir,
-      )(new Request("https://tsc.hk/")),
-    ).toBe(success);
-    const failure = new Response("unavailable", { status: 503 });
-    expect(
-      await withSiteRouting(
-        () => failure,
-        publicDir,
-      )(new Request("https://tsc.hk/")),
-    ).toBe(failure);
-    const method = new Response(null, { status: 405 });
-    expect(
-      await withSiteRouting(
-        () => method,
-        publicDir,
-      )(new Request("https://tsc.hk/telekinesis", { method: "POST" })),
-    ).toBe(method);
+  test.each(["GET", "HEAD", "PUT", "DELETE"])("%s /api/ask only allows POST", async (method) => {
+    const response = await site.request("/api/ask", { method });
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe("POST");
+    if (method === "HEAD") expect(await response.text()).toBe("");
+  });
+
+  test.each(["/%2e%2e/Cargo.toml", "/%2e%2e%2fCargo.toml", "/.git/config", "/site/src/main.rs"])(
+    "does not expose repository files through %s", async (path) => {
+      const response = await site.request(path);
+      expect(response.status).toBe(404);
+      expect(await response.text()).not.toContain("[package]");
+    },
+  );
+
+  test("public-root containment rejects escaping symlinks and malformed paths without hiding safe assets", async () => {
+    const scratch = join(import.meta.dir, "../.amp/in/orb-backup");
+    await mkdir(scratch, { recursive: true });
+    const fixture = await mkdtemp(join(scratch, "static-contract-"));
+    const publicDir = join(fixture, "public");
+    let isolated: TestSite | undefined;
+    try {
+      await mkdir(join(publicDir, ".well-known"), { recursive: true });
+      await writeFile(join(fixture, "outside.txt"), "OUTSIDE-SENTINEL");
+      await writeFile(join(publicDir, "hello world.txt"), "Safe asset: 世界");
+      await writeFile(join(publicDir, ".env"), "HIDDEN-SENTINEL");
+      await writeFile(join(publicDir, "bad%ZZ.txt"), "MALFORMED-SENTINEL");
+      await writeFile(join(publicDir, ".well-known/security.txt"), "Public security contact");
+      await writeFile(join(publicDir, "llms.txt"), "STALE-CATALOG");
+      await symlink("hello world.txt", join(publicDir, "alias.txt"));
+      await symlink("../outside.txt", join(publicDir, "escape.txt"));
+      isolated = await startSite({ publicDir });
+      for (const path of ["/hello%20world.txt", "/alias.txt"]) {
+        const response = await isolated.request(path);
+        expect(response.status).toBe(200);
+        expect(await response.text()).toBe("Safe asset: 世界");
+      }
+      for (const path of ["/escape.txt", "/.env", "/bad%ZZ.txt", "/hello%2Fworld.txt", "/hello%5Cworld.txt", "/%00.txt"]) {
+        const response = await isolated.request(path);
+        expect(response.status).toBe(404);
+        const body = await response.text();
+        expect(body).not.toContain("SENTINEL");
+      }
+      expect(await (await isolated.request("/.well-known/security.txt")).text()).toBe("Public security contact");
+      const catalog = await (await isolated.request("/llms.txt")).text();
+      expect(catalog).not.toContain("STALE-CATALOG");
+      expect(catalog.match(/^Site page:/gm)).toHaveLength(28);
+    } finally {
+      await isolated?.stop();
+      await rm(fixture, { recursive: true, force: true });
+    }
   });
 });

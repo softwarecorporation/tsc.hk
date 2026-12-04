@@ -4,32 +4,17 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "bun run --watch src/server.ts",
-    "start": "bun run src/server.ts",
-    "build": "bun run src/build.ts",
+    "dev": "cargo run --locked --manifest-path site/Cargo.toml",
+    "start": "cargo run --release --locked --manifest-path site/Cargo.toml",
+    "build": "cargo run --locked --manifest-path site/Cargo.toml -- --export dist",
     "build:ir": "bash scripts/build-ir.sh",
     "build:runtime": "bash scripts/build-runtime.sh",
+    "build:site": "cargo build --locked --manifest-path site/Cargo.toml",
     "test": "bun test",
     "typecheck": "bunx tsc --noEmit"
   },
-  "dependencies": {
-    "@tschk/crepus-moonshine": "^0.4.1",
-    "@tschk/moonshine": "^0.4.0",
-    "@tschk/moonshine-adapter-conformance": "^0.4.0",
-    "@tschk/moonshine-compiler": "^0.4.0",
-    "@tschk/moonshine-deploy-bun": "^0.4.0",
-    "@tschk/moonshine-framework": "^0.4.0",
-    "@tschk/moonshine-react": "^0.4.0",
-    "@tschk/moonshine-router": "^0.4.0",
-    "@tschk/moonshine-server": "^0.4.0",
-    "@tschk/moonshine-shaders": "^0.4.0",
-    "react": "19.1.0",
-    "react-dom": "19.1.0"
-  },
   "devDependencies": {
     "@types/bun": "1.3.14",
-    "@types/react": "^19.1.0",
-    "@types/react-dom": "^19.1.0",
     "typescript": "7.0.2"
   }
 }

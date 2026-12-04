@@ -15,3 +15,6 @@ wasm-bindgen \
   --target web \
   --out-dir "$root/runtime/pkg" \
   "$root/runtime/target/wasm32-unknown-unknown/release/tsc_hk_runtime.wasm"
+
+mkdir -p "$root/public/pkg"
+cp "$root/runtime/pkg/"* "$root/public/pkg/"

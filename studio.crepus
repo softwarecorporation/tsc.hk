@@ -1,0 +1,109 @@
+a skip href="#main"
+  "Skip to content"
+canvas #background aria-hidden="true"
+header masthead
+  button brand #tsc-heading type="button" aria-label="Copy tsc.hk to clipboard"
+    "software corporation (hong kong)"
+  div header-actions
+    button quiet #motion type="button" aria-label="Pause background motion" aria-pressed="false"
+      "Ⅱ"
+    a pill #contact-link href={contact_path}
+      "{contact_label}"
+main #main stage tabindex="-1"
+  h1 sr-only #scene-title
+    "{title}"
+  nav project-index aria-label="Selected projects" data-own-scroll="true"
+    a index-home href="/" aria-current={home_current}
+      "tsc.hk"
+    a index-label href="#catalog"
+      "Selected work · All {count} projects ↗"
+    for project in {featured}
+      if {project.starts_group}
+        p index-label group-label
+          "Systems & compilers"
+      a index-row href={project.path} aria-current={project.current}
+        span index-mark aria-hidden="true"
+          "{project.mark}"
+        span
+          "{project.name}"
+        span index-type
+          "{project.family}"
+    div index-footer
+      p index-label group-label
+        "TSC"
+      a href="/about/" aria-current={about_current}
+        "About"
+      a href="/contact/" aria-current={contact_current}
+        span index-mark aria-hidden="true"
+          "↗"
+        "Say hello"
+  section description aria-label="About this scene" data-own-scroll="true"
+    div description-heading
+      h2
+        "{panel_title}"
+      if {is_project}
+        span project-number
+          "{number}"
+    p description-copy
+      "{description}"
+    if {is_project}
+      p maturity
+        "{status}"
+      a text-link href={url}
+        "Visit {name} ↗"
+    if {is_about}
+      a text-link href="https://github.com/softwarecorporation"
+        "Read the source ↗"
+    if {is_contact}
+      a text-link href="mailto:hello@tsc.hk"
+        "hello@tsc.hk ↗"
+      form #ask-form
+        label for="question"
+          "Ask about our projects"
+        div ask-input
+          input #question name="question" type="text" maxlength="1000" required="true" placeholder="Which project should I start with?" autocomplete="off"
+          button #send type="submit" aria-label="Send question"
+            "↗"
+        p #answer role="status" aria-live="polite"
+    if {is_home}
+      p colophon
+        "Systems · Tools · Research"
+  nav scene-controls aria-label="Project sequence"
+    a href={previous} aria-label="Previous project"
+      "↑"
+    span
+      "{sequence}"
+    a href={next} aria-label="Next project"
+      "↓"
+section catalog #catalog aria-labelledby="catalog-title" data-own-scroll="true"
+  div catalog-heading
+    div
+      p overline
+        "The complete index"
+      h2 #catalog-title
+        "Software, from the ground up."
+    a text-link href="#main"
+      "Back to the scene ↑"
+  p catalog-intro
+    "{count} projects across agents, interfaces, systems, compilers and research. Experimental work is marked as such."
+  div catalog-list
+    for project in {projects}
+      a catalog-row href={project.path}
+        span catalog-number
+          "{project.number}"
+        div
+          h3
+            "{project.name}"
+          p
+            "{project.summary}"
+        span catalog-family
+          "{project.family}"
+        span aria-hidden="true"
+          "↗"
+  footer
+    a href="/project-sources.md"
+      "Project records & sources ↗"
+    a href="/background/NOTICE.md"
+      "Background by undivisible ↗"
+    a href="mailto:hello@tsc.hk"
+      "hello@tsc.hk"

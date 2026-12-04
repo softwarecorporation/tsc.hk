@@ -1,116 +1,187 @@
-import { describe, expect, test } from "bun:test";
-import { createBunServer } from "@tschk/moonshine-deploy-bun";
-import { fetch, publicDir } from "../src/app";
-import { pageIr, telekinesisIr } from "../src/ir";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { projectPaths, startSite, type TestSite } from "./server";
 
-describe("tsc.hk site", () => {
-  test("GET / returns 200 with HTML content", async () => {
-    const server = createBunServer({ fetch, port: 0, staticDir: publicDir });
-    try {
-      const res = await fetch(new Request(`${server.url.origin}/`));
-      expect(res.status).toBe(200);
-      expect(res.headers.get("content-type")).toContain("text/html");
-      const html = await res.text();
-      expect(html).toContain("software corporation (hong kong)");
-      expect(html).toContain("PROJECTS");
-      expect(html).toContain("crepuscularity");
-      expect(html).toContain("telekinesis");
-      expect(html).toContain("https://telekinesis.tsc.hk");
-      expect(html).toContain('href="/telekinesis/"');
-      expect(html).toContain("telekinesis build and run guide");
-      expect(html).toContain(
-        "AI coding agent CLI + TUI on the rotary harness. minimal, fast, typed event boundary.",
-      );
-      expect(html).toContain("CONTACT");
-      expect(html).toContain("site built with crepuscularity + moonshine");
-      expect(html).toContain('class="min-h-screen');
-      expect(html).not.toContain("style=");
-      expect(html).toContain("Software Corporation (Hong Kong) — tsc.hk");
-      expect(html).toContain('<html lang="en">');
-      expect(html).toContain('<main data-crepus-root="true"');
-      expect(html.match(/<h1\b/g)).toHaveLength(1);
-      expect(html.match(/<h2\b/g)).toHaveLength(2);
-      expect(html).not.toContain("opacity:0");
-      expect(html).toContain('href="/site.css"');
-    } finally {
-      await server.stop(true);
-    }
+let site: TestSite;
+beforeAll(async () => { site = await startSite(); }, 15_000);
+afterAll(async () => { await site?.stop(); });
+
+describe("native tsc.hk site", () => {
+  test("GET / preserves the showcase, semantics and WASM hooks", async () => {
+    const response = await site.request("/");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/html");
+    const html = await response.text();
+    for (const content of [
+      "Software Corporation (Hong Kong)", "crepuscularity", "telekinesis",
+      'href="/projects/telekinesis/"', 'href="/contact/"', 'id="catalog"',
+      "All 28 projects", 'id="background"', 'aria-hidden="true"',
+      "Software Corporation (Hong Kong) — tsc.hk", '<html lang="en"',
+      '<main id="main"', 'href="/studio.css"', "/pkg/tsc_hk_runtime.js",
+      "/pkg/tsc_hk_runtime_bg.wasm",
+    ]) expect(html).toContain(content);
+    expect(html).toMatch(/<h1\b[^>]*id="scene-title"[^>]*class="sr-only"/);
+    expect(html.match(/<h1\b/g)).toHaveLength(1);
+    expect(html.match(/<!DOCTYPE html>/gi)).toHaveLength(1);
+    expect(html).not.toContain("unocss.js");
+    expect(html).not.toContain('addEventListener("load"');
+    expect(html).toContain('id="tsc-heading"');
+    expect(html).not.toContain("brand-symbol");
+    expect(html).not.toContain("⌘");
   });
 
-  test("GET /llms.txt returns 200", async () => {
-    const server = createBunServer({ fetch, port: 0, staticDir: publicDir });
-    try {
-      const res = await fetch(new Request(`${server.url.origin}/llms.txt`));
-      expect(res.status).toBe(200);
-      const text = await res.text();
-      expect(text).toContain("Software Corporation (Hong Kong)");
-    } finally {
-      await server.stop(true);
+  test.each(["/llms.txt", "/llms-full.txt"])(
+    "%s exposes all 28 catalog projects", async (path) => {
+      const response = await site.request(path);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/");
+      const text = await response.text();
+      expect(text.match(/^Site page:/gm)).toHaveLength(28);
+      for (const project of projectPaths) expect(text).toContain(`https://tsc.hk${project}`);
+    },
+  );
+
+  test("all 28 catalog projects and supporting pages are accessible", async () => {
+    expect(new Set(projectPaths).size).toBe(28);
+    const home = await (await site.request("/")).text();
+    for (const path of [...projectPaths, "/about/", "/contact/"]) {
+      expect(home).toContain(`href="${path}"`);
+      const response = await site.request(path);
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      expect(html).toContain(`rel="canonical" href="https://tsc.hk${path}"`);
+      expect(html.match(/<h1\b/g)).toHaveLength(1);
+      expect(html).toContain('id="catalog"');
     }
+    expect((await site.request("/projects/not-a-project/")).status).toBe(404);
+  });
+
+  test("serves upstream shaders, notices, styles and generated WASM glue", async () => {
+    const files = await readdir(join(import.meta.dir, "../public/background"));
+    const shaders = files.filter((name) => /\.(vert|frag|glsl)$/.test(name));
+    expect(shaders.sort()).toEqual(["fragment.glsl", "vertex.glsl"]);
+    for (const name of shaders) {
+      const response = await site.request(`/background/${name}`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toMatch(/^(text\/plain|text\/x-glsl|application\/x-glsl)/);
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      const shader = await response.text();
+      expect(shader).toContain("void main");
+      expect(shader).not.toContain("<!DOCTYPE html>");
+    }
+    for (const [path, mime] of [
+      ["/background/NOTICE.md", "text/"], ["/studio.css", "text/css"],
+      ["/site.css", "text/css"], ["/pkg/tsc_hk_runtime.js", "javascript"],
+      ["/pkg/tsc_hk_runtime_bg.wasm", "application/wasm"],
+      ["/agent.md", "text/"], ["/project-sources.md", "text/"],
+    ]) {
+      const response = await site.request(path);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain(mime);
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(100);
+    }
+    const wasm = new Uint8Array(await (await site.request("/pkg/tsc_hk_runtime_bg.wasm")).arrayBuffer());
+    expect([...wasm.slice(0, 8)]).toEqual([0, 97, 115, 109, 1, 0, 0, 0]);
+    const glue = await (await site.request("/pkg/tsc_hk_runtime.js")).text();
+    expect(glue).toContain("export");
+    expect(glue).toContain("WebAssembly");
+    expect(glue).not.toContain("<!DOCTYPE html>");
+    expect(glue).not.toContain("/background/background.js");
+    expect((await site.request("/background/background.js")).status).toBe(404);
+    expect(await (await site.request("/studio.css")).text()).toContain(".sr-only");
   });
 });
 
-describe("generated View IR", () => {
-  test("is IR_VERSION 7 and carries style.id for #tsc-heading", () => {
-    expect(pageIr.version).toBe(7);
-    expect(JSON.stringify(pageIr)).toContain('"id":"tsc-heading"');
+describe("native AI boundary without provider credentials", () => {
+  test.each([{}, { question: "" }, { question: "   " }, { question: "x".repeat(1001) }, { question: 42 }, { question: "hello", extra: true }])(
+    "rejects invalid questions: %j", async (body) => {
+      const response = await site.request("/api/ask", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toHaveProperty("error");
+    },
+  );
+
+  test.each(["{", "null", "[]"])("rejects malformed JSON or non-object payload %s", async (body) => {
+    const response = await site.request("/api/ask", {
+      method: "POST", headers: { "content-type": "application/json" }, body,
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toHaveProperty("error");
   });
 
-  test("rendered HTML binds id=tsc-heading", async () => {
-    const server = createBunServer({ fetch, port: 0, staticDir: publicDir });
-    try {
-      const res = await fetch(new Request(`${server.url.origin}/`));
-      const html = await res.text();
-      expect(html).toContain('id="tsc-heading"');
-    } finally {
-      await server.stop(true);
-    }
+  test("rejects a non-JSON content type", async () => {
+    const response = await site.request("/api/ask", {
+      method: "POST", headers: { "content-type": "text/plain" }, body: '{"question":"hello"}',
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toHaveProperty("error");
   });
+
+  test("enforces the 8 KiB request-body limit before question validation", async () => {
+    const response = await site.request("/api/ask", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ question: "x".repeat(9000) }),
+    });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toHaveProperty("error");
+  });
+
+  test.each(["What is telekinesis?", "x".repeat(1000), "界".repeat(1000)])(
+    "valid questions report unconfigured AI (case %#)", async (question) => {
+      const response = await site.request("/api/ask", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ question }),
+      });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ error: "AI is not configured." });
+    },
+  );
 });
 
-describe("telekinesis page", () => {
-  test("GET /telekinesis/ returns 200 with documented facts", async () => {
-    const server = createBunServer({ fetch, port: 0, staticDir: publicDir });
-    try {
-      const res = await fetch(new Request(`${server.url.origin}/telekinesis/`));
-      expect(res.status).toBe(200);
-      expect(res.headers.get("content-type")).toContain("text/html");
-      const html = await res.text();
-      expect(html).toContain("telekinesis");
-      expect(html).toContain(
-        "AI coding agent CLI + TUI. Powered by the rotary (rx4) harness engine and crepuscularity-tui.",
-      );
-      expect(html).toContain("minimal, fast, typed event boundary");
-      expect(html).toContain("rotary owns the loop");
-      expect(html).toContain("pi protocol compat layer");
-      expect(html).toContain("cd ui/tui &amp;&amp; cargo build --release");
-      expect(html).toContain("ui/tui/target/release/tk");
-      expect(html).toContain("tk login grok");
-      expect(html).toContain("CLOUD");
-      expect(html).toContain("https://cloud.tk.tsc.hk");
-      expect(html).toContain("cloud portal");
-      expect(html).toContain("XAI_API_KEY=... tk");
-      expect(html).toContain(
-        "https://github.com/semitechnological/telekinesis",
-      );
-      expect(html).toContain("https://github.com/softwarecorporation/rotary");
-      expect(html).toContain("MPL-2.0");
-      expect(html).toContain("telekinesis — tsc.hk");
-      expect(html).toContain('id="tk-heading"');
-      expect(html).not.toContain("style=");
-      expect(html).toContain('href="/"');
-      expect(html).toContain(
-        'rel="canonical" href="https://tsc.hk/telekinesis/"',
-      );
-      expect(html.match(/<h1\b/g)).toHaveLength(1);
-      expect(html.match(/<h2\b/g)).toHaveLength(4);
-    } finally {
-      await server.stop(true);
-    }
+describe("native crepuscularity telekinesis guide", () => {
+  test("GET /telekinesis/ preserves documented facts and semantic headings", async () => {
+    const response = await site.request("/telekinesis/");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/html");
+    const html = await response.text();
+    for (const content of [
+      "telekinesis", "AI coding agent CLI + TUI. Powered by the rotary (rx4) harness engine and crepuscularity-tui.",
+      "minimal, fast, typed event boundary", "rotary owns the loop", "pi protocol compat layer",
+      "cd ui/tui &amp;&amp; cargo build --release", "ui/tui/target/release/tk", "tk login grok",
+      "CLOUD", "https://cloud.tk.tsc.hk", "cloud portal", "XAI_API_KEY=... tk",
+      "https://github.com/semitechnological/telekinesis", "https://github.com/softwarecorporation/rotary",
+      "MPL-2.0", "telekinesis — tsc.hk", 'id="tk-heading"', 'href="/"',
+      'rel="canonical" href="https://tsc.hk/telekinesis/"', 'href="/site.css"',
+    ]) expect(html).toContain(content);
+    expect(html).not.toContain("style=");
+    expect(html).not.toContain("opacity:0");
+    expect(html).not.toContain("unocss.js");
+    expect(html.match(/<!DOCTYPE html>/gi)).toHaveLength(1);
+    expect(html).toContain('<html lang="en"');
+    expect(html).toMatch(/<main\b/);
+    expect(html).toMatch(/<h1\b(?=[^>]*\bid="tk-heading")(?=[^>]*\bclass="[^"]*\btext-lg\b)[^>]*>/);
+    expect(html.match(/<h1\b/g)).toHaveLength(1);
+    expect(html.match(/<h2\b/g)).toHaveLength(4);
+    const headings = [...html.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>/g)]
+      .map((match) => match[1].replace(/<[^>]*>/g, "").trim());
+    expect(headings).toEqual(["BUILD", "RUN", "CLOUD", "SOURCE"]);
   });
 
-  test("is IR_VERSION 7 and carries style.id for #tk-heading", () => {
-    expect(telekinesisIr.version).toBe(7);
-    expect(JSON.stringify(telekinesisIr)).toContain('"id":"tk-heading"');
+  test("served CSS covers every guide utility and interactive link style", async () => {
+    const html = await (await site.request("/telekinesis/")).text();
+    const css = await (await site.request("/site.css")).text();
+    const classes = new Set([...html.matchAll(/\bclass="([^"]+)"/g)]
+      .flatMap((match) => match[1].split(/\s+/)));
+    expect(classes.size).toBeGreaterThan(0);
+    for (const token of classes) {
+      if (["group", "con", "name", "desc"].includes(token)) continue;
+      expect(css).toContain(`.${token.replaceAll(":", "\\:")}`);
+    }
+    expect(css).toContain(":focus-visible");
+    expect(css).toContain("prefers-reduced-motion");
   });
 });

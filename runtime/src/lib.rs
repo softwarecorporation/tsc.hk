@@ -1,541 +1,538 @@
-use std::cell::Cell;
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::{spawn_local, JsFuture};
 
-const GLYPHS: &[char] = &[
-    '\u{2500}', '\u{2502}', '\u{250C}', '\u{2510}', '\u{2514}', '\u{2518}', '\u{251C}', '\u{2524}',
-    '\u{252C}', '\u{2534}', '\u{253C}', '\u{256D}', '\u{256E}', '\u{256F}', '\u{2570}', '\u{2571}',
-    '\u{2572}', '\u{2573}', '\u{25CB}', '\u{25CF}', '\u{25A0}', '\u{25A1}', '\u{25B2}', '\u{25B3}',
-    '\u{25B6}', '\u{25BC}', '\u{25C6}', '\u{25C7}', '\u{25D8}', '\u{25D9}', '\u{25E6}', '\u{2605}',
-    '\u{2606}', '\u{2660}', '\u{2663}', '\u{2665}', '\u{2666}',
-];
+mod background;
+mod text;
+mod title;
+use background::Background;
 
-const FULL: &str = "software corporation (hong kong)";
-const SHORT: &str = "tsc.hk";
-const SUFFIX: &str = " \u{2014} copied!";
-
-fn window() -> web_sys::Window {
-    web_sys::window().expect("no window")
-}
 fn document() -> web_sys::Document {
-    window().document().expect("document")
+    web_sys::window().unwrap().document().unwrap()
 }
-
-fn rand_glyph() -> char {
-    let r = js_sys::Math::random();
-    GLYPHS[(r * GLYPHS.len() as f64) as usize % GLYPHS.len()]
-}
-
-fn clear_interval_id(id: i32) {
-    window().clear_interval_with_handle(id);
-}
-
-fn pad_chars(chars: &mut Vec<char>, len: usize) {
-    while chars.len() < len {
-        chars.push(' ');
-    }
-}
-
-fn scatter_rank(index: usize, total: usize) -> f64 {
-    if total == 0 {
-        return 0.0;
-    }
-    (((index * 7) % total) as f64 + 1.0) / total as f64
-}
-
-fn transition_frame(
-    from: &str,
-    target: &str,
-    step: usize,
-    total_steps: usize,
-    glyph_for_index: impl Fn(usize) -> char,
-) -> String {
-    if total_steps == 0 || step >= total_steps {
-        return target.to_string();
-    }
-    if step == 0 {
-        return from.to_string();
-    }
-
-    let from_chars: Vec<char> = from.chars().collect();
-    let target_chars: Vec<char> = target.chars().collect();
-    let from_len = from_chars.len();
-    let target_len = target_chars.len();
-    let progress = step as f64 / total_steps as f64;
-    let len_float = from_len as f64 + (target_len as f64 - from_len as f64) * progress;
-    let visible_len = if from_len >= target_len {
-        len_float.round() as usize
-    } else {
-        len_float.ceil() as usize
-    }
-    .clamp(from_len.min(target_len), from_len.max(target_len));
-    let glyph_mix = (progress / 0.5).min(1.0);
-    let resolve_mix = if progress <= 0.48 {
-        0.0
-    } else {
-        ((progress - 0.48) / 0.52).min(1.0)
-    };
-
-    let mut out = String::new();
-    for i in 0..visible_len {
-        if i < target_len && scatter_rank(i, target_len) <= resolve_mix {
-            out.push(target_chars[i]);
-        } else if progress < 0.55 && i < from_len && scatter_rank(i, visible_len) > glyph_mix {
-            out.push(from_chars[i]);
-        } else {
-            out.push(glyph_for_index(i + step));
-        }
-    }
-    out
-}
-
-fn copied_heading_text() -> String {
-    format!("{}{}", SHORT, SUFFIX)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn glyph(_: usize) -> char {
-        '◇'
-    }
-
-    #[test]
-    fn heading_transition_reduces_length_before_resolving_target() {
-        let from = "software corporation (hong kong)";
-        let frame = transition_frame(from, "tsc.hk", 8, 24, glyph);
-
-        assert!(frame.chars().count() < from.chars().count());
-        assert!(frame.chars().count() > "tsc.hk".chars().count());
-        assert_ne!(frame, "tsc.hk");
-    }
-
-    #[test]
-    fn heading_transition_uses_unicode_before_end_text() {
-        let frame = transition_frame("software corporation (hong kong)", "tsc.hk", 10, 24, glyph);
-
-        assert!(frame.contains('◇'));
-    }
-
-    #[test]
-    fn heading_transition_finishes_exactly_on_target() {
-        let frame = transition_frame("software corporation (hong kong)", "tsc.hk", 24, 24, glyph);
-
-        assert_eq!(frame, "tsc.hk");
-    }
-
-    #[test]
-    fn copied_heading_text_keeps_short_name_and_suffix() {
-        assert_eq!(copied_heading_text(), "tsc.hk \u{2014} copied!");
-    }
-}
-
-fn animate_heading_text(
-    el: &web_sys::Element,
-    target: &str,
-    speed: i32,
-    gen_cell: Rc<Cell<u32>>,
-    on_done: impl FnOnce() + 'static,
-) -> i32 {
-    let gen = gen_cell.get();
-    let from = el.text_content().unwrap_or_default();
-    let total_steps = from
-        .chars()
-        .count()
-        .max(target.chars().count())
-        .saturating_mul(2)
-        .max(1);
-    let step: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
-    let el = el.clone();
-    let target_str = target.to_string();
-    let gen_cell2 = gen_cell.clone();
-    let done_fn = Rc::new(Cell::new(Some(on_done)));
-
-    let closure = Closure::wrap(Box::new(move || {
-        if gen_cell2.get() != gen {
-            return;
-        }
-        let mut current_step = step.borrow_mut();
-        *current_step += 1;
-        let frame = transition_frame(&from, &target_str, *current_step, total_steps, |_| {
-            rand_glyph()
-        });
-        el.set_text_content(Some(&frame));
-        if *current_step >= total_steps {
-            el.set_text_content(Some(&target_str));
-            clear_timers(&el);
-            if let Some(f) = done_fn.take() {
-                f();
-            }
-        }
-    }) as Box<dyn FnMut()>);
-
-    let id = window()
-        .set_interval_with_callback_and_timeout_and_arguments_0(
-            closure.as_ref().unchecked_ref(),
-            speed,
-        )
-        .expect("set_interval");
-    closure.forget();
-    id
-}
-
-/// Animate text with a generation counter. Returns interval_id.
-/// The done callback only fires if `gen` still matches `gen_cell` when the animation completes.
-fn animate_text(
-    el: &web_sys::Element,
-    target: &str,
-    speed: i32,
-    gen_cell: Rc<Cell<u32>>,
-    on_done: impl FnOnce() + 'static,
-) -> i32 {
-    let gen = gen_cell.get();
-    let from = el.text_content().unwrap_or_default();
-    let mut from_chars: Vec<char> = from.chars().collect();
-    let mut target_chars: Vec<char> = target.chars().collect();
-    let total = from_chars.len().max(target_chars.len());
-    pad_chars(&mut from_chars, total);
-    pad_chars(&mut target_chars, total);
-
-    let chars: Rc<RefCell<Vec<char>>> = Rc::new(RefCell::new(from_chars));
-    let phase: Rc<RefCell<u8>> = Rc::new(RefCell::new(0));
-    let pos: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
-    let el = el.clone();
-    let target_str = target.to_string();
-    let gen_cell2 = gen_cell.clone();
-
-    let done_fn = Rc::new(Cell::new(Some(on_done)));
-
-    let closure = Closure::wrap(Box::new(move || {
-        if gen_cell2.get() != gen {
-            return;
-        }
-        let mut c = chars.borrow_mut();
-        let mut p = pos.borrow_mut();
-        let mut ph = phase.borrow_mut();
-        if *ph == 0 {
-            c[*p] = rand_glyph();
-            for j in (*p + 1)..total {
-                c[j] = rand_glyph();
-            }
-            el.set_text_content(Some(&c.iter().collect::<String>()));
-            *p += 1;
-            if *p >= total {
-                *ph = 1;
-                *p = 0;
-            }
-        } else {
-            c[*p] = target_chars[*p];
-            el.set_text_content(Some(&c.iter().collect::<String>()));
-            *p += 1;
-            if *p >= total {
-                el.set_text_content(Some(&target_str));
-                clear_timers(&el);
-                if let Some(f) = done_fn.take() {
-                    f();
-                }
-            }
-        }
-    }) as Box<dyn FnMut()>);
-
-    let id = window()
-        .set_interval_with_callback_and_timeout_and_arguments_0(
-            closure.as_ref().unchecked_ref(),
-            speed,
-        )
-        .expect("set_interval");
-    closure.forget();
-    id
-}
-
-// ── State stored as data-* attributes on elements ─────────────────────────
-
-fn get_timer_id(el: &web_sys::Element) -> Option<i32> {
-    el.get_attribute("data-timer")
-        .and_then(|v| v.parse::<i32>().ok())
-}
-
-fn set_timer_id(el: &web_sys::Element, id: i32) {
-    el.set_attribute("data-timer", &id.to_string()).ok();
-}
-
-fn clear_timers(el: &web_sys::Element) {
-    if let Some(id) = get_timer_id(el) {
-        clear_interval_id(id);
-        el.remove_attribute("data-timer").ok();
-    }
-}
-
-// ── Init ──────────────────────────────────────────────────────────────────
 
 #[wasm_bindgen(start)]
 pub fn start() {
-    inject_styles();
-    poll_bind(0, 200);
+    let doc = document();
+    if doc.get_element_by_id("scene-title").is_none() {
+        return;
+    }
+    bind_background(&doc);
+    title::bind(&doc);
+    bind_navigation(&doc);
+    bind_question(&doc);
+    let hash = Closure::<dyn FnMut()>::new(sync_catalog);
+    web_sys::window()
+        .unwrap()
+        .add_event_listener_with_callback("hashchange", hash.as_ref().unchecked_ref())
+        .ok();
+    hash.forget();
+    sync_catalog();
+    doc.document_element()
+        .unwrap()
+        .set_attribute("data-runtime", "ready")
+        .ok();
 }
 
-fn poll_bind(delay_ms: i32, remaining: u32) {
-    let callback = Closure::<dyn FnMut()>::wrap(Box::new(move || {
-        let doc = document();
-        let heading = doc.get_element_by_id("tsc-heading");
-        let root = doc.query_selector("[data-crepus-root]").ok().flatten();
-        if heading.is_some() {
-            bind_heading(&doc);
-            bind_links(&doc);
-        } else if root.is_some() {
-            bind_links(&doc);
-        } else if remaining > 0 {
-            poll_bind(100, remaining - 1);
+fn bind_background(doc: &web_sys::Document) {
+    let Some(canvas) = doc.get_element_by_id("background") else {
+        return;
+    };
+    let Some(button) = doc.get_element_by_id("motion") else {
+        return;
+    };
+    match canvas
+        .clone()
+        .dyn_into::<web_sys::HtmlCanvasElement>()
+        .map_err(JsValue::from)
+        .and_then(Background::new)
+    {
+        Ok(background) => {
+            let reduced = web_sys::window()
+                .unwrap()
+                .match_media("(prefers-reduced-motion: reduce)")
+                .ok()
+                .flatten()
+                .is_some_and(|m| m.matches());
+            let paused = Rc::new(Cell::new(reduced));
+            if reduced {
+                background.pause();
+            }
+            set_motion_label(&button, reduced);
+            canvas.set_attribute("data-background", "ready").ok();
+            let button_copy = button.clone();
+            let callback = Closure::<dyn FnMut()>::new(move || {
+                let value = !paused.get();
+                paused.set(value);
+                if value {
+                    background.pause();
+                } else {
+                    background.resume();
+                }
+                set_motion_label(&button_copy, value);
+            });
+            button
+                .add_event_listener_with_callback("click", callback.as_ref().unchecked_ref())
+                .ok();
+            callback.forget();
         }
-    }));
-    let _ = window().set_timeout_with_callback_and_timeout_and_arguments_0(
-        callback.as_ref().unchecked_ref(),
-        delay_ms,
-    );
+        Err(_) => {
+            canvas.set_attribute("data-background", "fallback").ok();
+            button.set_attribute("disabled", "true").ok();
+            button.set_attribute("aria-label", "Static background").ok();
+        }
+    }
+}
+
+fn set_motion_label(button: &web_sys::Element, paused: bool) {
+    button
+        .set_attribute("aria-pressed", if paused { "true" } else { "false" })
+        .ok();
+    button
+        .set_attribute(
+            "aria-label",
+            if paused {
+                "Resume background motion"
+            } else {
+                "Pause background motion"
+            },
+        )
+        .ok();
+    button.set_text_content(Some(if paused { "▷" } else { "Ⅱ" }));
+}
+
+fn navigate(path: String, push: bool, generation: Rc<Cell<u32>>) {
+    let doc = document();
+    let ticket = generation.get().wrapping_add(1);
+    generation.set(ticket);
+    if doc.body().unwrap().get_attribute("data-path").as_deref() == Some(&path) {
+        if push
+            && web_sys::window()
+                .unwrap()
+                .location()
+                .hash()
+                .unwrap_or_default()
+                == "#catalog"
+        {
+            web_sys::window()
+                .unwrap()
+                .history()
+                .unwrap()
+                .push_state_with_url(&JsValue::NULL, "", Some(&path))
+                .ok();
+        }
+        sync_catalog();
+        return;
+    }
+    spawn_local(async move {
+        let result = async {
+            let response = JsFuture::from(web_sys::window().unwrap().fetch_with_str(&path))
+                .await?
+                .dyn_into::<web_sys::Response>()?;
+            if !response.ok() {
+                return Err(JsValue::from_str("Navigation failed"));
+            }
+            let html = JsFuture::from(response.text()?)
+                .await?
+                .as_string()
+                .unwrap_or_default();
+            let parsed = web_sys::DomParser::new()?
+                .parse_from_string(&html, web_sys::SupportedType::TextHtml)?;
+            if generation.get() != ticket {
+                return Ok(());
+            }
+            let doc = document();
+            for selector in ["#scene-title", ".description", ".scene-controls"] {
+                let next = parsed.query_selector(selector)?.ok_or(JsValue::NULL)?;
+                let old = doc.query_selector(selector)?.unwrap();
+                old.parent_node().unwrap().replace_child(&next, &old)?;
+            }
+            let links = doc.query_selector_all(".project-index a[aria-current]")?;
+            for i in 0..links.length() {
+                let link = links.item(i).unwrap().unchecked_into::<web_sys::Element>();
+                let selector = format!(
+                    ".project-index a[href='{}']",
+                    link.get_attribute("href").unwrap()
+                );
+                let next = parsed.query_selector(&selector)?.unwrap();
+                link.set_attribute("aria-current", &next.get_attribute("aria-current").unwrap())?;
+            }
+            doc.set_title(&parsed.title());
+            for name in ["data-scene", "data-path"] {
+                doc.body().unwrap().set_attribute(
+                    name,
+                    &parsed
+                        .body()
+                        .unwrap()
+                        .get_attribute(name)
+                        .unwrap_or_default(),
+                )?;
+            }
+            for selector in [
+                "link[rel=canonical]",
+                "meta[name=description]",
+                "meta[property='og:title']",
+                "meta[property='og:description']",
+                "meta[property='og:url']",
+            ] {
+                if let (Some(old), Some(new)) = (
+                    doc.query_selector(selector)?,
+                    parsed.query_selector(selector)?,
+                ) {
+                    old.parent_node().unwrap().replace_child(&new, &old)?;
+                }
+            }
+            let contact = doc.get_element_by_id("contact-link").unwrap();
+            let next_contact = parsed.get_element_by_id("contact-link").unwrap();
+            contact.set_attribute("href", &next_contact.get_attribute("href").unwrap())?;
+            contact.set_text_content(next_contact.text_content().as_deref());
+            if push {
+                web_sys::window().unwrap().history()?.push_state_with_url(
+                    &JsValue::NULL,
+                    "",
+                    Some(&path),
+                )?;
+            }
+            sync_catalog();
+            if let Some(active) = doc.query_selector(".project-index [aria-current=page]")? {
+                if let Some(list) = doc.query_selector(".project-index")? {
+                    let active = active.unchecked_into::<web_sys::HtmlElement>();
+                    list.set_scroll_left(
+                        active.offset_left() - (list.client_width() - active.offset_width()) / 2,
+                    );
+                }
+            }
+            Ok::<(), JsValue>(())
+        }
+        .await;
+        if result.is_err() && generation.get() == ticket {
+            web_sys::window().unwrap().location().set_href(&path).ok();
+        }
+    });
+}
+
+fn event_element(event: &web_sys::Event) -> Option<web_sys::Element> {
+    event.target()?.dyn_into::<web_sys::Element>().ok()
+}
+
+fn sync_catalog() {
+    let doc = document();
+    let open = web_sys::window()
+        .unwrap()
+        .location()
+        .hash()
+        .unwrap_or_default()
+        == "#catalog";
+    doc.get_element_by_id("catalog")
+        .unwrap()
+        .set_attribute("data-open", if open { "true" } else { "false" })
+        .ok();
+    for selector in ["#main", ".masthead"] {
+        let element = doc.query_selector(selector).unwrap().unwrap();
+        if open {
+            element.set_attribute("inert", "").ok();
+        } else {
+            element.remove_attribute("inert").ok();
+        }
+    }
+}
+
+fn step(next: bool, generation: Rc<Cell<u32>>) {
+    let doc = document();
+    if web_sys::window()
+        .unwrap()
+        .location()
+        .hash()
+        .unwrap_or_default()
+        == "#catalog"
+    {
+        return;
+    }
+    let label = if next {
+        "Next project"
+    } else {
+        "Previous project"
+    };
+    if let Ok(Some(link)) = doc.query_selector(&format!(".scene-controls a[aria-label='{label}']"))
+    {
+        if let Some(path) = link.get_attribute("href") {
+            navigate(path, true, generation);
+        }
+    }
+}
+
+fn bind_navigation(doc: &web_sys::Document) {
+    let generation = Rc::new(Cell::new(0u32));
+    let click_generation = generation.clone();
+    let click =
+        Closure::<dyn FnMut(web_sys::MouseEvent)>::new(move |event: web_sys::MouseEvent| {
+            if event.button() != 0
+                || event.meta_key()
+                || event.ctrl_key()
+                || event.shift_key()
+                || event.alt_key()
+            {
+                return;
+            }
+            let Some(target) = event_element(&event) else {
+                return;
+            };
+            let Some(link) = target.closest("a").ok().flatten() else {
+                return;
+            };
+            let Some(path) = link.get_attribute("href") else {
+                return;
+            };
+            if path == "/"
+                || path.starts_with("/projects/")
+                || path == "/about/"
+                || path == "/contact/"
+            {
+                event.prevent_default();
+                navigate(path, true, click_generation.clone());
+            }
+        });
+    doc.add_event_listener_with_callback("click", click.as_ref().unchecked_ref())
+        .ok();
+    click.forget();
+    let hover_generation = generation.clone();
+    let hover = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+        if !web_sys::window()
+            .unwrap()
+            .match_media("(pointer: fine)")
+            .ok()
+            .flatten()
+            .is_some_and(|m| m.matches())
+        {
+            return;
+        }
+        let Some(target) = event_element(&event) else {
+            return;
+        };
+        let Some(link) = target.closest(".index-row, .index-home").ok().flatten() else {
+            return;
+        };
+        if let Some(path) = link.get_attribute("href") {
+            navigate(path, true, hover_generation.clone());
+        }
+    });
+    doc.add_event_listener_with_callback("pointerover", hover.as_ref().unchecked_ref())
+        .ok();
+    hover.forget();
+    let pop_generation = generation.clone();
+    let pop = Closure::<dyn FnMut()>::new(move || {
+        navigate(
+            web_sys::window().unwrap().location().pathname().unwrap(),
+            false,
+            pop_generation.clone(),
+        );
+    });
+    web_sys::window()
+        .unwrap()
+        .add_event_listener_with_callback("popstate", pop.as_ref().unchecked_ref())
+        .ok();
+    pop.forget();
+    let key_generation = generation.clone();
+    let callback =
+        Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |event: web_sys::KeyboardEvent| {
+            if event.alt_key() || event.ctrl_key() || event.meta_key() {
+                return;
+            }
+            let doc = document();
+            if event.key() == "Escape"
+                && web_sys::window()
+                    .unwrap()
+                    .location()
+                    .hash()
+                    .unwrap_or_default()
+                    == "#catalog"
+            {
+                web_sys::window().unwrap().location().set_hash("main").ok();
+                return;
+            }
+            if doc.active_element().is_some_and(|e| {
+                matches!(e.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
+                    || e.get_attribute("contenteditable").is_some()
+            }) {
+                return;
+            }
+            let forward = match event.key().as_str() {
+                "ArrowDown" | "PageDown" | "j" => true,
+                "ArrowUp" | "PageUp" | "k" => false,
+                " " => !event.shift_key(),
+                "Home" | "End" | "Escape" => {
+                    let path = match event.key().as_str() {
+                        "Home" => "/",
+                        "End" => "/contact/",
+                        _ if doc.body().unwrap().get_attribute("data-scene").as_deref()
+                            == Some("contact") =>
+                        {
+                            "/about/"
+                        }
+                        _ => return,
+                    };
+                    event.prevent_default();
+                    navigate(path.into(), true, key_generation.clone());
+                    return;
+                }
+                _ => return,
+            };
+            event.prevent_default();
+            step(forward, key_generation.clone());
+        });
+    doc.add_event_listener_with_callback("keydown", callback.as_ref().unchecked_ref())
+        .ok();
+    callback.forget();
+    let wheel_generation = generation.clone();
+    let (mut total, mut last, mut accepted, mut previous) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let wheel =
+        Closure::<dyn FnMut(web_sys::WheelEvent)>::new(move |event: web_sys::WheelEvent| {
+            if event_element(&event)
+                .and_then(|e| e.closest("[data-own-scroll]").ok().flatten())
+                .is_some()
+            {
+                return;
+            }
+            let now = js_sys::Date::now();
+            let delta = event.delta_y();
+            if now - last > 260.0 || (delta.abs() >= 8.0 && delta.abs() > previous * 1.6) {
+                total = 0.0;
+            }
+            last = now;
+            previous = delta.abs();
+            total += delta;
+            if total.abs() >= 50.0 && now - accepted >= 260.0 {
+                let next = total > 0.0;
+                total = 0.0;
+                accepted = now;
+                step(next, wheel_generation.clone());
+            }
+        });
+    doc.add_event_listener_with_callback("wheel", wheel.as_ref().unchecked_ref())
+        .ok();
+    wheel.forget();
+    let origin = Rc::new(Cell::new(None::<(i32, i32)>));
+    let touch_origin = origin.clone();
+    let touch_start =
+        Closure::<dyn FnMut(web_sys::TouchEvent)>::new(move |event: web_sys::TouchEvent| {
+            touch_origin.set(None);
+            if event_element(&event)
+                .and_then(|e| {
+                    e.closest("input, textarea, a, button, [data-own-scroll]")
+                        .ok()
+                        .flatten()
+                })
+                .is_some()
+            {
+                return;
+            }
+            if let Some(touch) = event.touches().item(0) {
+                touch_origin.set(Some((touch.client_x(), touch.client_y())));
+            }
+        });
+    doc.add_event_listener_with_callback("touchstart", touch_start.as_ref().unchecked_ref())
+        .ok();
+    touch_start.forget();
+    let touch_move =
+        Closure::<dyn FnMut(web_sys::TouchEvent)>::new(move |event: web_sys::TouchEvent| {
+            let Some((x, y)) = origin.get() else { return };
+            let Some(touch) = event.touches().item(0) else {
+                return;
+            };
+            let (dx, dy) = (x - touch.client_x(), y - touch.client_y());
+            let delta = if dx.abs() > dy.abs() { dx } else { dy };
+            if delta.abs() >= 44 {
+                origin.set(None);
+                step(delta > 0, generation.clone());
+            }
+        });
+    doc.add_event_listener_with_callback("touchmove", touch_move.as_ref().unchecked_ref())
+        .ok();
+    touch_move.forget();
+}
+
+fn bind_question(doc: &web_sys::Document) {
+    let busy = Rc::new(Cell::new(false));
+    let callback = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+        if event_element(&event).is_none_or(|element| element.id() != "ask-form") {
+            return;
+        }
+        event.prevent_default();
+        let doc = document();
+        let input = doc
+            .get_element_by_id("question")
+            .unwrap()
+            .unchecked_into::<web_sys::HtmlInputElement>();
+        let answer = doc.get_element_by_id("answer").unwrap();
+        let send = doc.get_element_by_id("send").unwrap();
+        let question = input.value().trim().to_string();
+        if busy.get() || question.is_empty() {
+            return;
+        }
+        busy.set(true);
+        send.set_attribute("disabled", "true").ok();
+        answer.remove_attribute("data-error").ok();
+        answer.set_text_content(Some("Reading the project records…"));
+        let (answer, send, busy) = (answer.clone(), send.clone(), busy.clone());
+        spawn_local(async move {
+            match ask(&question).await {
+                Ok(text) => {
+                    answer.set_text_content(Some(&text));
+                }
+                Err(message) => {
+                    answer.set_attribute("data-error", "true").ok();
+                    answer.set_text_content(Some(&message));
+                }
+            }
+            busy.set(false);
+            send.remove_attribute("disabled").ok();
+        });
+    });
+    doc.add_event_listener_with_callback("submit", callback.as_ref().unchecked_ref())
+        .ok();
     callback.forget();
 }
 
-fn inject_styles() {
-    let doc = document();
-    let style = doc.create_element("style").expect("create style");
-    style.set_text_content(Some(
-        "a, a:link, a:visited { color: inherit; text-decoration: none; }\n\
-         #crepus-root { opacity: 0; animation: tsc-page-fade-in 520ms ease forwards; }\n\
-         @keyframes tsc-page-fade-in { from { opacity: 0; } to { opacity: 1; } }\n\
-         #tsc-heading { cursor: pointer; font-variant-ligatures: none; }\n\
-         .name { font-variant-ligatures: none; }",
-    ));
-    if let Some(head) = doc.head() {
-        head.append_child(&style).ok();
-    }
-}
-
-// ── Heading ───────────────────────────────────────────────────────────────
-
-fn bind_heading(doc: &web_sys::Document) {
-    let Some(el) = doc.get_element_by_id("tsc-heading") else {
-        return;
-    };
-    if el.get_attribute("data-bound").is_some() {
-        return;
-    };
-    el.set_attribute("data-bound", "1").ok();
-    clear_timers(&el);
-    bind_heading_events(el);
-}
-
-fn bind_heading_events(el: web_sys::Element) {
-    let gen: Rc<Cell<u32>> = Rc::new(Cell::new(0));
-
-    // mouseenter → scramble to SHORT
-    {
-        let el2 = el.clone();
-        let gen2 = gen.clone();
-        let closure = Closure::wrap(Box::new(move || {
-            gen2.set(gen2.get().wrapping_add(1));
-            clear_timers(&el2);
-            el2.set_attribute("data-animating", "true").ok();
-            let g = gen2.get();
-            let el3 = el2.clone();
-            let gen3 = gen2.clone();
-            let id = animate_heading_text(&el2, SHORT, 20, gen2.clone(), move || {
-                if gen3.get() == g {
-                    el3.remove_attribute("data-animating").ok();
-                }
-            });
-            set_timer_id(&el2, id);
-        }) as Box<dyn FnMut()>);
-        el.add_event_listener_with_callback("mouseenter", closure.as_ref().unchecked_ref())
-            .ok();
-        closure.forget();
-    }
-
-    // mouseleave → scramble back to FULL
-    {
-        let el2 = el.clone();
-        let gen2 = gen.clone();
-        let closure = Closure::wrap(Box::new(move || {
-            gen2.set(gen2.get().wrapping_add(1));
-            clear_timers(&el2);
-            el2.remove_attribute("data-animating").ok();
-            let g = gen2.get();
-            let el3 = el2.clone();
-            let gen3 = gen2.clone();
-            let id = animate_heading_text(&el2, FULL, 20, gen2.clone(), move || {
-                if gen3.get() == g {
-                    el3.remove_attribute("data-animating").ok();
-                }
-            });
-            set_timer_id(&el2, id);
-        }) as Box<dyn FnMut()>);
-        el.add_event_listener_with_callback("mouseleave", closure.as_ref().unchecked_ref())
-            .ok();
-        closure.forget();
-    }
-
-    // click → copy + suffix animate + back to FULL
-    {
-        let el2 = el.clone();
-        let gen2 = gen.clone();
-        let closure = Closure::wrap(Box::new(move || {
-            gen2.set(gen2.get().wrapping_add(1));
-            clear_timers(&el2);
-            el2.set_attribute("data-animating", "true").ok();
-            let promise = window().navigator().clipboard().write_text("tsc.hk");
-
-            let el3 = el2.clone();
-            let gen3 = gen2.clone();
-            let on_write = Closure::wrap(Box::new(move |_: JsValue| {
-                start_copy_feedback(&el3, gen3.clone());
-            }) as Box<dyn FnMut(JsValue)>);
-
-            let el4 = el2.clone();
-            let gen4 = gen2.clone();
-            let on_fail = Closure::wrap(Box::new(move |_: JsValue| {
-                start_copy_feedback(&el4, gen4.clone());
-            }) as Box<dyn FnMut(JsValue)>);
-            let _ = promise.then(&on_write).catch(&on_fail);
-            on_write.forget();
-            on_fail.forget();
-        }) as Box<dyn FnMut()>);
-        el.add_event_listener_with_callback("click", closure.as_ref().unchecked_ref())
-            .ok();
-        closure.forget();
-    }
-}
-
-fn start_copy_feedback(el: &web_sys::Element, gen: Rc<Cell<u32>>) {
-    gen.set(gen.get().wrapping_add(1));
-    clear_timers(el);
-    el.set_attribute("data-animating", "true").ok();
-    el.set_text_content(Some(SHORT));
-    suffix_animate(el, gen);
-}
-
-fn suffix_animate(el: &web_sys::Element, gen: Rc<Cell<u32>>) {
-    let suffix: Vec<char> = SUFFIX.chars().collect();
-    let len = suffix.len();
-    let scrambled: Rc<RefCell<Vec<char>>> = Rc::new(RefCell::new(vec![' '; len]));
-    let pos: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
-    let phase: Rc<RefCell<u8>> = Rc::new(RefCell::new(0));
-    let el2 = el.clone();
-    let gen_val = gen.get();
-
-    let closure = Closure::wrap(Box::new(move || {
-        if gen.get() != gen_val {
-            return;
-        }
-        let mut p = pos.borrow_mut();
-        let mut ph = phase.borrow_mut();
-        let mut sc = scrambled.borrow_mut();
-        if *ph == 0 {
-            sc[*p] = rand_glyph();
-            for j in (*p + 1)..len {
-                sc[j] = rand_glyph();
-            }
-            el2.set_text_content(Some(&format!("{}{}", SHORT, sc.iter().collect::<String>())));
-            *p += 1;
-            if *p >= len {
-                *ph = 1;
-                *p = 0;
-            }
-        } else {
-            sc[*p] = suffix[*p];
-            el2.set_text_content(Some(&format!("{}{}", SHORT, sc.iter().collect::<String>())));
-            *p += 1;
-            if *p >= len {
-                el2.set_text_content(Some(&copied_heading_text()));
-                clear_timers(&el2);
-                el2.remove_attribute("data-animating").ok();
-            }
-        }
-    }) as Box<dyn FnMut()>);
-
-    let id = window()
-        .set_interval_with_callback_and_timeout_and_arguments_0(
-            closure.as_ref().unchecked_ref(),
-            25,
-        )
-        .expect("set_interval");
-    closure.forget();
-    set_timer_id(el, id);
-}
-
-// ── Links ─────────────────────────────────────────────────────────────────
-
-fn bind_links(doc: &web_sys::Document) {
-    let Some(body) = doc.body() else { return };
-    let Ok(links) = body.query_selector_all("a[href]") else {
-        return;
-    };
-    for i in 0..links.length() {
-        let Some(node) = links.item(i) else { continue };
-        let Ok(link) = node.dyn_into::<web_sys::Element>() else {
-            continue;
-        };
-        if link.get_attribute("data-bound").is_some() {
-            continue;
-        }
-        link.set_attribute("data-bound", "true").ok();
-        bind_one_link(link);
-    }
-}
-
-fn bind_one_link(link: web_sys::Element) {
-    let gen: Rc<Cell<u32>> = Rc::new(Cell::new(0));
-
-    // mouseenter → scramble .name text
-    {
-        let link2 = link.clone();
-        let gen2 = gen.clone();
-        let closure = Closure::wrap(Box::new(move || {
-            gen2.set(gen2.get().wrapping_add(1));
-            let name_el = match link2.query_selector(".name, span:first-child, div > span:first-child") {
-                Ok(Some(n)) => n,
-                _ => return,
-            };
-            clear_timers(&name_el);
-            link2.set_attribute("data-animating", "true").ok();
-            let original = name_el.text_content().unwrap_or_default();
-            name_el.set_attribute("data-original", &original).ok();
-            let link3 = link2.clone();
-            let g = gen2.get();
-            let gen3 = gen2.clone();
-            let id = animate_text(&name_el, &original, 18, gen2.clone(), move || {
-                if gen3.get() == g {
-                    link3
-                        .set_attribute("style", "text-decoration-line: underline")
-                        .ok();
-                    link3.remove_attribute("data-animating").ok();
-                }
-            });
-            set_timer_id(&name_el, id);
-        }) as Box<dyn FnMut()>);
-        link.add_event_listener_with_callback("mouseenter", closure.as_ref().unchecked_ref())
-            .ok();
-        closure.forget();
-    }
-
-    // mouseleave → reset immediately, no animation
-    {
-        let link2 = link.clone();
-        let gen2 = gen.clone();
-        let closure = Closure::wrap(Box::new(move || {
-            gen2.set(gen2.get().wrapping_add(1));
-            link2.remove_attribute("data-animating").ok();
-            link2.remove_attribute("style").ok();
-            if let Ok(Some(name_el)) = link2.query_selector(".name, span:first-child, div > span:first-child") {
-                clear_timers(&name_el);
-                if let Some(orig) = name_el.get_attribute("data-original") {
-                    name_el.set_text_content(Some(&orig));
-                }
-            }
-        }) as Box<dyn FnMut()>);
-        link.add_event_listener_with_callback("mouseleave", closure.as_ref().unchecked_ref())
-            .ok();
-        closure.forget();
+async fn ask(question: &str) -> Result<String, String> {
+    let body = js_sys::Object::new();
+    js_sys::Reflect::set(&body, &"question".into(), &question.into())
+        .map_err(|_| "Could not prepare the question.")?;
+    let init = web_sys::RequestInit::new();
+    init.set_method("POST");
+    init.set_body(
+        &js_sys::JSON::stringify(&body)
+            .map_err(|_| "Could not prepare the question.")?
+            .into(),
+    );
+    let request = web_sys::Request::new_with_str_and_init("/api/ask", &init)
+        .map_err(|_| "Could not prepare the question.")?;
+    request
+        .headers()
+        .set("Content-Type", "application/json")
+        .map_err(|_| "Could not prepare the question.")?;
+    let response = JsFuture::from(web_sys::window().unwrap().fetch_with_request(&request))
+        .await
+        .map_err(|_| "Connection interrupted. Please try again.")?
+        .dyn_into::<web_sys::Response>()
+        .map_err(|_| "Could not read the response.")?;
+    let json = JsFuture::from(
+        response
+            .json()
+            .map_err(|_| "Could not read the response.")?,
+    )
+    .await
+    .map_err(|_| "Could not read the response.")?;
+    let field = if response.ok() { "answer" } else { "error" };
+    let text = js_sys::Reflect::get(&json, &field.into())
+        .ok()
+        .and_then(|v| v.as_string())
+        .unwrap_or_else(|| {
+            "The assistant is unavailable. Please try again or email hello@tsc.hk.".into()
+        });
+    if response.ok() {
+        Ok(text)
+    } else {
+        Err(text)
     }
 }

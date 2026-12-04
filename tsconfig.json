@@ -4,7 +4,6 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
-    "jsx": "react-jsx",
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
@@ -14,5 +13,5 @@
     "isolatedModules": true,
     "types": ["bun"]
   },
-  "include": ["src/**/*", "test/**/*"]
+  "include": ["test/**/*"]
 }

@@ -1,62 +1,71 @@
 # tsc.hk — moonshine site
 
-Static site built with crepuscularity-moonshine (Crepus IR renderer) on the Moonshine framework, served by Bun.
+Native Rust site using crepuscularity SSR, a site-scoped Rust Moonshine transport, and rs_ai. Browser application logic compiles from Rust to WASM. Bun runs development HTTP tests, not the application server.
 
 ## Quick start
 
 ```bash
 bun install
 
-# Dev server (hot-reload via bun --watch)
+bun run build:runtime
+bun run build:site
+
+# Native development server (rebuild/restart after edits)
 bun run dev
 
 # Production server
 bun run start
 ```
 
-The server listens on `process.env.PORT` or 4000.
+The server listens on `HOST` (default `127.0.0.1`) and `PORT` (default 4000). `PORT=0` selects an ephemeral port. `TSC_PUBLIC_DIR` overrides the public asset root.
 
 ## Project structure
 
 ```
 tsc-hk/
-  package.json          # deps + scripts
-  ir-gen/               # Rust binary: *.crepus -> src/generated/*-ir.json
-  tsconfig.json         # strict, ESNext, jsx: react-jsx
-  index.crepus          # homepage
-  telekinesis.crepus    # /telekinesis product page
-  src/
-    ir.ts               # re-exports generated View IR documents as CrepusIr
-    generated/
-      view-ir.json      # homepage View IR (native crepuscularity, IR_VERSION 7)
-      telekinesis-ir.json
-    head.ts             # HTML head metadata (title, meta, fonts)
-    renderer.ts         # crepusRenderer wrapper that injects the HTML head
-    app.ts              # routes + createRequestHandler
-    server.ts           # createBunServer + app fetch
-    build.ts            # prerenders dist/index.html and dist/telekinesis/index.html
-  public/               # static assets (llms.txt, llms-full.txt, agent.md, robots.txt, etc.)
-  test/
-    site.test.ts        # server integration tests
+  site/src/main.rs      # routes, AI action, native server, static export
+  site/src/moonshine.rs # native Moonshine HTTP transport contract
+  site/src/render.rs    # crepuscularity SSR and metadata for every page
+  site/src/projects.rs  # 28-project catalog
+  site/src/knowledge.rs # bounded local Markdown retrieval for AI grounding
+  site/knowledge/      # pinned public READMEs, business context and source notes
+  studio.crepus         # showcase scene template
+  telekinesis.crepus    # retained /telekinesis/ guide
+  runtime/src/          # Rust/WASM navigation, AI form, WebGL orchestration
+  public/background/   # pinned upstream GLSL, ISC license and notices
+  public/              # styles, fonts, public records, generated pkg/ glue
+  test/                # black-box HTTP tests of compiled native processes
+  ir-gen/              # native View IR compatibility generator
+  src/generated/       # generated compatibility IR, not the runtime renderer
 ```
 
 ## Architecture
 
-- `ir-gen/` is a small Rust binary depending on the published `crepuscularity-native` crate. It lowers `.crepus` sources through `render_template_to_ir_with_path` and writes `src/generated/view-ir.json` and `src/generated/telekinesis-ir.json` (IR_VERSION 7, `style.id` preserved so `#tsc-heading` and `#tk-heading` bind). Run it with `bun run build:ir`.
-- `src/ir.ts` exports `pageIr` and `telekinesisIr` — generated View IR typed as `CrepusIr`. No parsing happens at runtime; the `.crepus` source is lowered ahead of build by native Rust, not by the WASM parser.
-- `src/head.ts` exports `headHtml()` — returns the HTML head metadata string (title, description, meta tags, Google Font link for Chivo Mono), selected per route.
-- `src/renderer.ts` exports `renderer` — wraps `crepusRenderer` (from `@tschk/crepus-moonshine`) and injects `headHtml()` into the rendered document. Shared by the server and the static build.
-- `src/app.ts` wires `createRequestHandler` (from `@tschk/moonshine-server`) with static routes `/` and `/telekinesis`. `src/server.ts` wraps that handler with `createBunServer` (from `@tschk/moonshine-deploy-bun`). Static files are served from `public/`.
-- `src/build.ts` prerenders `/` to `dist/index.html` and `/telekinesis` to `dist/telekinesis/index.html`, copies `public/` into `dist/`, and writes `dist/.nojekyll`. This is what the Pages workflow deploys. Frontpage hosts are Workers on the Undivisible CF account, not this Pages repo: `telekinesis.tsc.hk` and `tk.tsc.hk` → Worker `telekinesis`; `cloud.tk.tsc.hk` → Worker `tk-cloud` (not `cloud.tsc.hk`) (`softwarecorporation/tk-cloud`). `cloud.tk.tsc.hk` needs Total TLS/ACM (Universal SSL only covers `*.tsc.hk`).
+- `site/` renders the embedded `.crepus` templates natively through `crepuscularity-web`. Templates contain semantic headings and landmarks directly; there is no TypeScript HTML rewriter.
+- `site/src/moonshine.rs` ports the site's used Moonshine 0.4.1 HTTP contract onto Axum/Tokio. Its scope and retained ISC notice are in `site/MOONSHINE.md`. It is not a port of the full JavaScript framework.
+- `runtime/src/background.rs` owns the upstream shader's WebGL lifecycle, atlas, animation, pause, resize, visibility, and context recovery. The actual GLSL assets are embedded in WASM. Only generated wasm-bindgen glue and a minimal initializer execute JavaScript; no handwritten background JavaScript is shipped.
+- `POST /api/ask` calls rs_ai using server-only provider credentials. Tests remove credentials; do not make paid AI calls in automatic tests.
+- `site/src/knowledge.rs` retrieves from compile-time embedded public Markdown within a 24 KB budget. Corpus provenance and private-source limitations are in `site/knowledge/README.md`.
+- `runtime/src/text.rs` maps semantic DOM characters into the background's shared glyph atlas and per-cell index texture; HTML retains selection, focus and links. Inputs and the catalog stay native. `runtime/src/title.rs` restores the original title scramble/copy interaction.
+- `--export <directory>` copies assets and renders all pages, including the legacy guide. `bun run build` exports to `dist/` for the Pages workflow. Static Pages cannot execute the Rust server or AI action.
+- `ir-gen/` retains the native IR_VERSION 7 compatibility export to `src/generated/`. `bun run build:ir` regenerates it; the site runtime does not consume it.
+
+Frontpage hosts are Workers on the Undivisible CF account, not this Pages repo: `telekinesis.tsc.hk` and `tk.tsc.hk` → Worker `telekinesis`; `cloud.tk.tsc.hk` → Worker `tk-cloud` (not `cloud.tsc.hk`) (`softwarecorporation/tk-cloud`). `cloud.tk.tsc.hk` needs Total TLS/ACM (Universal SSL only covers `*.tsc.hk`).
 
 ## Dependencies
 
-Moonshine packages are consumed from npm under the `@tschk` scope (`^0.3.1`). No `overrides` are needed: every published package already pins its `@tschk` dependencies to the same ranges. The `.crepus` parser is the native `crepuscularity-native` crate from crates.io, consumed through `ir-gen/`, not the WASM npm parser.
+Application dependencies are Rust crates in `site/Cargo.toml` and `runtime/Cargo.toml`. Root npm dependencies are development-only Bun types and TypeScript for the HTTP tests. Preserve the upstream shader license and pinned provenance in `public/background/`.
 
 ## Quality gates
 
 ```bash
 bun run build:ir
+bun run build:runtime
+bun run build:site
+cargo fmt --check --manifest-path site/Cargo.toml
+cargo fmt --check --manifest-path runtime/Cargo.toml
+cargo test --locked --manifest-path site/Cargo.toml
+cargo test --locked --manifest-path runtime/Cargo.toml
 bun run typecheck
 bun test
 bun run build

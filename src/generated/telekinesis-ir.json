@@ -41,8 +41,8 @@
               "axis": "column",
               "children": [
                 {
-                  "kind": "stack",
-                  "axis": "column",
+                  "kind": "text",
+                  "content": "telekinesis",
                   "style": {
                     "id": "tk-heading",
                     "classes": [
@@ -55,13 +55,7 @@
                     "fontWeight": 600,
                     "letterSpacing": 0.4,
                     "foregroundColor": "#f4f4f5"
-                  },
-                  "children": [
-                    {
-                      "kind": "text",
-                      "content": "telekinesis"
-                    }
-                  ]
+                  }
                 }
               ]
             },
@@ -106,24 +100,17 @@
               "axis": "column",
               "children": [
                 {
-                  "kind": "stack",
-                  "axis": "column",
+                  "kind": "text",
+                  "content": "BUILD",
                   "style": {
                     "classes": [
                       "text-zinc-100",
                       "font-medium",
                       "mt-4"
                     ],
-                    "marginTop": 16.0,
                     "fontWeight": 500,
                     "foregroundColor": "#f4f4f5"
-                  },
-                  "children": [
-                    {
-                      "kind": "text",
-                      "content": "BUILD"
-                    }
-                  ]
+                  }
                 },
                 {
                   "kind": "stack",
@@ -181,24 +168,17 @@
               "axis": "column",
               "children": [
                 {
-                  "kind": "stack",
-                  "axis": "column",
+                  "kind": "text",
+                  "content": "RUN",
                   "style": {
                     "classes": [
                       "text-zinc-100",
                       "font-medium",
                       "mt-4"
                     ],
-                    "marginTop": 16.0,
                     "fontWeight": 500,
                     "foregroundColor": "#f4f4f5"
-                  },
-                  "children": [
-                    {
-                      "kind": "text",
-                      "content": "RUN"
-                    }
-                  ]
+                  }
                 },
                 {
                   "kind": "stack",
@@ -272,24 +252,17 @@
               "axis": "column",
               "children": [
                 {
-                  "kind": "stack",
-                  "axis": "column",
+                  "kind": "text",
+                  "content": "CLOUD",
                   "style": {
                     "classes": [
                       "text-zinc-100",
                       "font-medium",
                       "mt-4"
                     ],
-                    "marginTop": 16.0,
                     "fontWeight": 500,
                     "foregroundColor": "#f4f4f5"
-                  },
-                  "children": [
-                    {
-                      "kind": "text",
-                      "content": "CLOUD"
-                    }
-                  ]
+                  }
                 },
                 {
                   "kind": "stack",
@@ -379,24 +352,17 @@
               "axis": "column",
               "children": [
                 {
-                  "kind": "stack",
-                  "axis": "column",
+                  "kind": "text",
+                  "content": "SOURCE",
                   "style": {
                     "classes": [
                       "text-zinc-100",
                       "font-medium",
                       "mt-4"
                     ],
-                    "marginTop": 16.0,
                     "fontWeight": 500,
                     "foregroundColor": "#f4f4f5"
-                  },
-                  "children": [
-                    {
-                      "kind": "text",
-                      "content": "SOURCE"
-                    }
-                  ]
+                  }
                 },
                 {
                   "kind": "stack",

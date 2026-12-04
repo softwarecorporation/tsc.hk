@@ -1,5 +1,35 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://tsc.hk/</loc></url>
-  <url><loc>https://tsc.hk/telekinesis/</loc></url>
+<url><loc>https://tsc.hk/</loc></url>
+<url><loc>https://tsc.hk/about/</loc></url>
+<url><loc>https://tsc.hk/contact/</loc></url>
+<url><loc>https://tsc.hk/telekinesis/</loc></url>
+<url><loc>https://tsc.hk/projects/telekinesis/</loc></url>
+<url><loc>https://tsc.hk/projects/apollo/</loc></url>
+<url><loc>https://tsc.hk/projects/roundhouse/</loc></url>
+<url><loc>https://tsc.hk/projects/nexnet/</loc></url>
+<url><loc>https://tsc.hk/projects/alpenglow/</loc></url>
+<url><loc>https://tsc.hk/projects/soliloquy/</loc></url>
+<url><loc>https://tsc.hk/projects/alpenglowed/</loc></url>
+<url><loc>https://tsc.hk/projects/space/</loc></url>
+<url><loc>https://tsc.hk/projects/subspace/</loc></url>
+<url><loc>https://tsc.hk/projects/tk-cloud/</loc></url>
+<url><loc>https://tsc.hk/projects/crepuscularity/</loc></url>
+<url><loc>https://tsc.hk/projects/aurorality/</loc></url>
+<url><loc>https://tsc.hk/projects/aurora-lite/</loc></url>
+<url><loc>https://tsc.hk/projects/moonshine/</loc></url>
+<url><loc>https://tsc.hk/projects/inauguration/</loc></url>
+<url><loc>https://tsc.hk/projects/equilibrium/</loc></url>
+<url><loc>https://tsc.hk/projects/eqswift/</loc></url>
+<url><loc>https://tsc.hk/projects/eqts/</loc></url>
+<url><loc>https://tsc.hk/projects/rig/</loc></url>
+<url><loc>https://tsc.hk/projects/rv8/</loc></url>
+<url><loc>https://tsc.hk/projects/rotary/</loc></url>
+<url><loc>https://tsc.hk/projects/zkr/</loc></url>
+<url><loc>https://tsc.hk/projects/praefectus/</loc></url>
+<url><loc>https://tsc.hk/projects/darash/</loc></url>
+<url><loc>https://tsc.hk/projects/sdkkit/</loc></url>
+<url><loc>https://tsc.hk/projects/rs-ai/</loc></url>
+<url><loc>https://tsc.hk/projects/lyceus/</loc></url>
+<url><loc>https://tsc.hk/projects/wax/</loc></url>
 </urlset>
